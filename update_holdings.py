@@ -381,7 +381,13 @@ def validate_vanguard_source_date(source_date: str) -> None:
         raise HoldingsError(f"VGT: invalid PCF source_date {source_date!r}") from exc
 
     today = utc_now().date()
-    if parsed > today:
+    # Vanguard publishes the next session's creation basket in advance. Retain
+    # its effective date; reject anything beyond the next weekday. The age cap
+    # below and workflow's one-business-day anchor check remain in force.
+    next_weekday = today + timedelta(days=1)
+    while next_weekday.weekday() >= 5:
+        next_weekday += timedelta(days=1)
+    if parsed > next_weekday:
         raise HoldingsError(f"VGT: future PCF source_date {source_date}")
 
     age = _weekday_steps(parsed, today)
@@ -2180,6 +2186,14 @@ def fetch_ishares(session: requests.Session, etf: str, timeout: int) -> FetchRes
     )
     text = response.text
     frame = sniff_csv(text, ["ticker", "name", "weight"])
+    # iShares appends a quoted, multiline legal notice after the CSV table.
+    # It otherwise parses as a giant ticker with blank weight. Remove only this
+    # identifiable footer, never a malformed/blank-weight security record.
+    first_column = frame.columns[0]
+    footer = frame[first_column].astype(str).str.startswith(
+        "The content contained herein is owned or licensed by BlackRock"
+    ) & frame.drop(columns=[first_column]).isna().all(axis=1)
+    frame = frame.loc[~footer].copy()
     ticker_col = pick_col(frame, ["ticker"])
     exchange_col = pick_col(frame, ["exchange"])
     if ticker_col and exchange_col:
