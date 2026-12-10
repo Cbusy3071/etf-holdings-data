@@ -61,5 +61,30 @@ class DailySourceTests(unittest.TestCase):
         self.assertEqual(result.source_date,"2026-12-03")
         self.assertEqual(result.frame.iloc[0]["weight"],100)
 
+    def test_ishares_refresh_key_never_becomes_source_date(self):
+        from types import SimpleNamespace
+        text=('iShares MSCI ACWI ETF\nFund Holdings as of,"Dec 09, 2026"\n'
+              'Ticker,Name,Weight (%),Market Value,Quantity,Exchange\n'
+              'AAPL,Apple Inc,100,1000,5,NASDAQ\n')
+        with patch.object(core,"time") as clock, patch.object(
+            core,"http_get",return_value=SimpleNamespace(text=text)
+        ) as get:
+            clock.time_ns.side_effect=[101,102]
+            for key in [101,102]:
+                result=core.fetch_ishares(None,"ACWI",30)
+                self.assertEqual(get.call_args.args[1],
+                    core.ISHARES_ACWI_URL+f"?maintenance_refresh={key}")
+                self.assertEqual(result.source_date,"2026-12-09")
+                self.assertEqual(result.frame.iloc[0]["weight"],100)
+
+    def test_ishares_missing_holdings_date_fails_even_with_other_dates(self):
+        from types import SimpleNamespace
+        for header in ['Inception Date,"Mar 26, 2008"',
+                       'Fund Holdings as of,"unavailable"']:
+            text=header+'\nTicker,Name,Weight (%),Market Value,Quantity,Exchange\nAAPL,Apple Inc,100,1000,5,NASDAQ\n'
+            with patch.object(core,"http_get",return_value=SimpleNamespace(text=text)):
+                with self.assertRaisesRegex(core.HoldingsError,"holdings date missing"):
+                    core.fetch_ishares(None,"ACWI",30)
+
 
 if __name__ == "__main__":unittest.main()
