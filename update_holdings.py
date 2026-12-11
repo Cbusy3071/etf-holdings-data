@@ -2180,11 +2180,18 @@ def fetch_vanguard(
 def fetch_ishares(session: requests.Session, etf: str, timeout: int) -> FetchResult:
     response = http_get(
         session,
-        ISHARES_ACWI_URL,
+        # The issuer CDN caches the bare URL for ten hours. A unique request
+        # key obtains the current file from this same endpoint; it is never an
+        # as-of date. Only the explicit date inside the CSV labels holdings.
+        f"{ISHARES_ACWI_URL}?maintenance_refresh={time.time_ns()}",
         timeout,
         headers={**HEADERS, "Accept": "text/csv,*/*;q=0.8", "Referer": "https://www.ishares.com/us/products/239600/ishares-msci-acwi-etf"},
     )
     text = response.text
+    asof = re.search(r'^Fund Holdings as of,([^\r\n]+)', text, re.MULTILINE)
+    source_date = extract_date_from_text(asof.group(1)) if asof else None
+    if not source_date:
+        raise HoldingsError("ACWI: explicit issuer holdings date missing")
     frame = sniff_csv(text, ["ticker", "name", "weight"])
     # iShares appends a quoted, multiline legal notice after the CSV table.
     # It otherwise parses as a giant ticker with blank weight. Remove only this
@@ -2223,7 +2230,7 @@ def fetch_ishares(session: requests.Session, etf: str, timeout: int) -> FetchRes
     result = drop_nonsecurity_rows(result_all)
     return FetchResult(
         result,
-        extract_date_from_text(text[:30000]) or iso_today(),
+        source_date,
         "ishares_market_value_denominator",
     )
 
